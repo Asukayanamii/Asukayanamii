@@ -1,0 +1,31 @@
+name: Refresh public contribution art
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '31 20 * * 0'
+permissions:
+  contents: write
+concurrency: profile-calendar
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Render from public activity and update only the SVG
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo="repos/$GITHUB_REPOSITORY/contents"
+          mkdir -p assets
+          gh api "$repo/draw.py?ref=$GITHUB_SHA" -H 'Accept: application/vnd.github.raw+json' > draw.py
+          python3 draw.py
+          gh api "$repo/assets/calendar.svg?ref=$GITHUB_SHA" > current.json
+          jq -r .content current.json | base64 -d > previous.svg
+          if cmp -s previous.svg assets/calendar.svg; then
+            echo "Calendar unchanged"
+            exit 0
+          fi
+          jq -n --arg sha "$(jq -r .sha current.json)" --arg content "$(base64 -w0 assets/calendar.svg)" \
+            '{message:"Refresh contribution calendar",sha:$sha,content:$content,branch:"main"}' |
+            gh api --method PUT "$repo/assets/calendar.svg" --input - --silent
